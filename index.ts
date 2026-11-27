@@ -3,10 +3,10 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import {
+	closeRunTab,
 	effectiveRunState,
 	inboxDir,
 	isRunAlive,
-	killRunSession,
 	launchRun,
 	listRuns,
 	readMetadata,
@@ -97,11 +97,12 @@ export default function subagentExtension(pi: ExtensionAPI) {
 			// session relaunches them. Children that already exited on their own are discarded.
 			for (const run of listRuns(ctx.sessionManager.getSessionId())) {
 				if (!isRunAlive(run)) {
+					closeRunTab(run);
 					if (!run.suspended) removeRunDir(run.runDir);
 					continue;
 				}
 				updateMetadata(run.runDir, { suspended: true });
-				killRunSession(run);
+				closeRunTab(run);
 				await waitForRunShutdown(run.runDir);
 			}
 		});

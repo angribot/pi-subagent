@@ -6,19 +6,19 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
 	assistantText,
+	closeRunTab,
 	effectiveRunState,
 	getRunsDir,
 	inboxDir,
 	isRunAlive,
-	killRunSession,
 	launchRun,
 	listRuns,
 	readLatestAssistant,
 	readMetadata,
 	removeRunDir,
-	renameRunSession,
+	renameRunTab,
 	runDisplayName,
-	runSessionDescription,
+	runLocation,
 	isValidRunName,
 	TRUSTED_CWD_ENV,
 	type InboxMessage,
@@ -236,7 +236,7 @@ function spawnSubagent(args: string[]): void {
 	}
 
 	process.stdout.write(
-		`Spawned ${runDisplayName(metadata)}\nState: busy\nRex session: ${runSessionDescription(metadata)}\n`,
+		`Spawned ${runDisplayName(metadata)}\nState: busy\nRex: ${runLocation(metadata)}\n`,
 	);
 }
 
@@ -244,7 +244,7 @@ function statusSubagent(args: string[]): void {
 	if (args.length !== 1) usage();
 	const metadata = getRun(args[0]);
 	process.stdout.write(
-		`${runDisplayName(metadata)}: ${effectiveRunState(metadata)} (${metadata.provider}/${metadata.model}, ${metadata.thinking})\nRex session: ${runSessionDescription(metadata)}\n`,
+		`${runDisplayName(metadata)}: ${effectiveRunState(metadata)} (${metadata.provider}/${metadata.model}, ${metadata.thinking})\nRex: ${runLocation(metadata)}\n`,
 	);
 }
 
@@ -254,7 +254,7 @@ function renameSubagent(args: string[]): void {
 	const name = normalizeRunName(args[1]);
 	const updated = updateMetadata(metadata.runDir, { name });
 	if (!updated) fail(`Could not rename subagent: ${metadata.handle}`);
-	renameRunSession(updated);
+	renameRunTab(updated);
 	process.stdout.write(`Renamed ${runDisplayName(updated)}\n`);
 }
 
@@ -325,7 +325,7 @@ async function stopSubagent(args: string[]): Promise<void> {
 	if (args.length !== 1) usage();
 	const metadata = getRun(args[0]);
 	const wasRunning = isRunAlive(metadata);
-	killRunSession(metadata);
+	closeRunTab(metadata);
 	if (wasRunning) await waitForRunShutdown(metadata.runDir);
 	removeRunDir(metadata.runDir);
 	process.stdout.write(`Stopped ${runDisplayName(metadata)}\n`);

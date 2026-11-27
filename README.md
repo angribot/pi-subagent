@@ -2,7 +2,7 @@
 
 Observable, persistent Pi subagents for independent reviews, investigations, and delegated implementation.
 
-Each subagent runs in its own Rex session with a dedicated Pi JSONL session. The parent can inspect status, wait for durable results, steer active work, queue follow-ups, or open the child TUI in the Rex app.
+Each subagent runs in its own Rex tab with a dedicated Pi JSONL session; the subagents of one Pi session share a Rex session. The parent can inspect status, wait for durable results, steer active work, queue follow-ups, or open the child TUI in the Rex app.
 
 ## Requirements
 
@@ -68,9 +68,9 @@ subagent stop a1b2c3
 subagent list
 ```
 
-Each child's Rex session is labeled `subagent <name>` (or `subagent <handle>` for unnamed runs) and follows renames. `spawn` and `status` print the session ID.
+Children spawned from one Pi session open as tabs in a shared Rex session labeled `subagents <last 8 characters of the parent session ID>`; a child spawned outside Pi gets a session of its own, labeled with its handle. Each tab is labeled with the child's name (or handle for unnamed runs) and follows renames. `subagent stop` and quitting the parent close the session once it has no tabs left. `spawn` and `status` print the tab label and the session ID.
 
-Open a child's Rex session in the Rex app to watch or drive its TUI. The status widget shows active names (or handles for unnamed runs) and their current state.
+Open the Rex session in the Rex app to watch or drive a child's TUI in its tab. The status widget shows active names (or handles for unnamed runs) and their current state.
 
 ## Isolation
 

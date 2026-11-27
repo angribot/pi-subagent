@@ -5,7 +5,7 @@ description: Delegate work to a separate Pi agent with its own context. Use for 
 
 # Subagent
 
-The `subagent` CLI runs a **child**: a separate Pi agent in its own process and Rex session. The child starts with none of your context, so its prompt and files carry the whole task. Run `subagent` alone to print the full usage.
+The `subagent` CLI runs a **child**: a separate Pi agent in its own process and Rex tab. The child starts with none of your context, so its prompt and files carry the whole task. Run `subagent` alone to print the full usage.
 
 Every child goes through spawn → wait → (send → wait)… → stop. You are done when every child you spawned is stopped.
 
@@ -15,7 +15,7 @@ Every child goes through spawn → wait → (send → wait)… → stop. You are
 subagent spawn --name review --file /tmp/spec.md --prompt "Review the diff in /repo against the attached spec"
 ```
 
-- `--name` is a short label shown in the parent UI. Keep the printed **handle**: every later command takes it. The printed Rex session is where the user can watch the child.
+- `--name` is a short label shown in the parent UI. Keep the printed **handle**: every later command takes it. The printed Rex tab is where the user can watch the child.
 - Repeat `--prompt` and `--file` as needed; the child receives them all as its first turn.
 - Omit `--provider`, `--model`, and `--thinking` to inherit your configuration. Set them only to pick a different one: a faster model for simple searches, a stronger one for hard reviews.
 - `--cwd` defaults to the current directory.

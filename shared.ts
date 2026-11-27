@@ -1,13 +1,16 @@
 import { type SpawnSyncReturns, spawnSync } from "node:child_process";
 import {
 	accessSync,
+	closeSync,
 	constants,
 	existsSync,
 	mkdirSync,
+	openSync,
 	readFileSync,
 	readdirSync,
 	renameSync,
 	rmSync,
+	statSync,
 	writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
@@ -26,6 +29,7 @@ export interface RunMetadata {
 	parentSessionFile?: string;
 	childSessionId?: string;
 	rexSessionId?: string;
+	rexWindowId?: string;
 	rexBlockId?: string;
 	runDir: string;
 	sessionFile: string;
@@ -108,6 +112,7 @@ export function readMetadata(runDir: string): RunMetadata | undefined {
 			typeof metadata.handle !== "string" ||
 			(metadata.name !== undefined && !isValidRunName(metadata.name)) ||
 			(metadata.rexSessionId !== undefined && typeof metadata.rexSessionId !== "string") ||
+			(metadata.rexWindowId !== undefined && typeof metadata.rexWindowId !== "string") ||
 			(metadata.rexBlockId !== undefined && typeof metadata.rexBlockId !== "string") ||
 			typeof metadata.sessionFile !== "string" ||
 			typeof metadata.runDir !== "string"
@@ -160,12 +165,78 @@ function rex(args: string[]): SpawnSyncReturns<string> {
 	return spawnSync("rex", args, { encoding: "utf8" });
 }
 
-export function runSessionLabel(metadata: RunMetadata): string {
-	return `subagent ${metadata.name ?? metadata.handle}`;
+function rexOutput(args: string[]): string {
+	const result = rex(args);
+	if (result.error) throw new Error(`Could not run the rex CLI: ${result.error.message}. Install Rex and put rex on PATH.`);
+	if (result.status !== 0) throw new Error(result.stderr.trim() || `rex ${args[0]} failed`);
+	return result.stdout;
 }
 
-export function runSessionDescription(metadata: RunMetadata): string {
-	return `${runSessionLabel(metadata)} (${metadata.rexSessionId ?? "no session"})`;
+function runTabLabel(metadata: RunMetadata): string {
+	return metadata.name ?? metadata.handle;
+}
+
+function groupKey(metadata: RunMetadata): string {
+	return metadata.parentSessionId ?? metadata.handle;
+}
+
+function groupSessionLabel(metadata: RunMetadata): string {
+	return `subagents ${groupKey(metadata).slice(-8)}`;
+}
+
+export function runLocation(metadata: RunMetadata): string {
+	return `tab "${runTabLabel(metadata)}" in session "${groupSessionLabel(metadata)}" (${metadata.rexSessionId ?? "no session"})`;
+}
+
+const GROUP_LOCK_STALE_MS = 30_000;
+const lockRetryCell = new Int32Array(new SharedArrayBuffer(4));
+
+function withGroupLock<T>(metadata: RunMetadata, action: () => T): T {
+	mkdirSync(getRunsDir(), { recursive: true, mode: 0o700 });
+	const lock = join(getRunsDir(), `.group-${groupKey(metadata).replace(/[^A-Za-z0-9-]/g, "_")}.lock`);
+	for (;;) {
+		try {
+			closeSync(openSync(lock, "wx", 0o600));
+			break;
+		} catch (error) {
+			if ((error as { code?: string }).code !== "EEXIST") throw error;
+		}
+		const held = statSync(lock, { throwIfNoEntry: false });
+		if (held && Date.now() - held.mtimeMs > GROUP_LOCK_STALE_MS) rmSync(lock, { force: true });
+		Atomics.wait(lockRetryCell, 0, 0, 50);
+	}
+	try {
+		return action();
+	} finally {
+		rmSync(lock, { force: true });
+	}
+}
+
+function liveGroupSession(metadata: RunMetadata): string | undefined {
+	if (!metadata.parentSessionId) return undefined;
+	const candidates = new Set<string>();
+	for (const run of listRuns(metadata.parentSessionId)) {
+		if (run.rexSessionId && run.rexWindowId) candidates.add(run.rexSessionId);
+	}
+	for (const id of candidates) {
+		if (rex(["session", "inspect", id, "--json"]).status === 0) return id;
+	}
+	return undefined;
+}
+
+function closeTab(rexSessionId: string, rexWindowId: string | undefined): void {
+	if (rexWindowId) rex(["window", "close", "-s", rexSessionId, rexWindowId]);
+	else rex(["kill", rexSessionId]);
+	const inspected = rex(["session", "inspect", rexSessionId, "--json"]);
+	if (inspected.status !== 0) return;
+	// `rex session inspect --json` omits `windows` from a session that has none.
+	const { windows = [] } = JSON.parse(inspected.stdout) as { windows?: unknown[] };
+	if (windows.length === 0) rex(["kill", rexSessionId]);
+}
+
+export function closeRunTab(metadata: RunMetadata): void {
+	const { rexSessionId } = metadata;
+	if (rexSessionId) withGroupLock(metadata, () => closeTab(rexSessionId, metadata.rexWindowId));
 }
 
 export function isRunAlive(metadata: RunMetadata): boolean {
@@ -173,20 +244,45 @@ export function isRunAlive(metadata: RunMetadata): boolean {
 	return rex(["block", "inspect", "-s", metadata.rexSessionId, metadata.rexBlockId, "--json"]).status === 0;
 }
 
-export function killRunSession(metadata: RunMetadata): void {
-	if (metadata.rexSessionId) rex(["kill", metadata.rexSessionId]);
+export function renameRunTab(metadata: RunMetadata): void {
+	const { rexSessionId, rexWindowId } = metadata;
+	if (rexSessionId && rexWindowId && isRunAlive(metadata)) {
+		rex(["window", "rename", "-s", rexSessionId, rexWindowId, runTabLabel(metadata)]);
+	}
 }
 
-export function renameRunSession(metadata: RunMetadata): void {
-	if (isRunAlive(metadata)) rex(["session", "rename", metadata.rexSessionId!, runSessionLabel(metadata)]);
+interface RexCreatedWindow {
+	window_id: string;
+	block_ids: string[];
 }
 
 interface RexCreatedSession {
 	session_id: string;
-	initial_windows: { block_ids: string[] }[];
+	initial_windows: RexCreatedWindow[];
 }
 
-/** Start the child pi process for a run in a new Rex session. `initialArgs` are only passed on first spawn. */
+type RunTab = Required<Pick<RunMetadata, "rexSessionId" | "rexWindowId" | "rexBlockId">>;
+
+function openRunTab(metadata: RunMetadata, command: string[]): RunTab {
+	const label = runTabLabel(metadata);
+	const groupSessionId = liveGroupSession(metadata);
+	if (groupSessionId) {
+		const created = JSON.parse(
+			rexOutput(["window", "new", "-s", groupSessionId, label, "-c", metadata.cwd, "--focus=false", "--json", "--", ...command]),
+		) as RexCreatedWindow;
+		return { rexSessionId: groupSessionId, rexWindowId: created.window_id, rexBlockId: created.block_ids[0] };
+	}
+	const created = JSON.parse(
+		rexOutput(["new", groupSessionLabel(metadata), "--window", label, "-c", metadata.cwd, "--json", "--", ...command]),
+	) as RexCreatedSession;
+	const [window] = created.initial_windows;
+	return { rexSessionId: created.session_id, rexWindowId: window.window_id, rexBlockId: window.block_ids[0] };
+}
+
+/**
+ * Start the child pi process for a run in a new tab of its parent session's Rex session.
+ * `initialArgs` are only passed on first spawn.
+ */
 export function launchRun(metadata: RunMetadata, initialArgs: string[] = []): RunMetadata {
 	let launcher = "pi";
 	const testLauncher = join(metadata.cwd, "pi-test.sh");
@@ -197,18 +293,12 @@ export function launchRun(metadata: RunMetadata, initialArgs: string[] = []): Ru
 		// Use the installed pi executable.
 	}
 
-	const result = rex([
-		"new",
-		runSessionLabel(metadata),
-		"-c",
-		metadata.cwd,
-		"--json",
-		"--",
+	const command = [
 		"sh",
 		"-c",
-		// Rex keeps a session with no windows after its last terminal exits, and sets REX_BLOCK but not
-		// REX_SESSION; `rex kill` accepts a block ID as the session that holds it.
-		'"$@"; rex kill "$REX_BLOCK"',
+		// Rex keeps a pane open after its program fails quickly, so the tab would outlive a child that
+		// could not start. REX_BLOCK is the pane Rex created for this command.
+		'"$@"; rex block close "$REX_BLOCK"',
 		"sh",
 		"env",
 		`PI_SUBAGENT_RUN_DIR=${metadata.runDir}`,
@@ -223,19 +313,16 @@ export function launchRun(metadata: RunMetadata, initialArgs: string[] = []): Ru
 		metadata.thinking,
 		...(metadata.launchArgs ?? []),
 		...initialArgs,
-	]);
-	if (result.error) throw new Error(`Could not run the rex CLI: ${result.error.message}. Install Rex and put rex on PATH.`);
-	if (result.status !== 0) throw new Error(result.stderr.trim() || "Failed to create Rex session");
-	const created = JSON.parse(result.stdout) as RexCreatedSession;
-	const rexBlockId = created.initial_windows[0]?.block_ids[0];
-	const updated = rexBlockId
-		? updateMetadata(metadata.runDir, { rexSessionId: created.session_id, rexBlockId })
-		: undefined;
-	if (!updated) {
-		rex(["kill", created.session_id]);
-		throw new Error(`Could not record the Rex session for ${runDisplayName(metadata)}`);
-	}
-	return updated;
+	];
+	return withGroupLock(metadata, () => {
+		const tab = openRunTab(metadata, command);
+		const updated = updateMetadata(metadata.runDir, tab);
+		if (!updated) {
+			closeTab(tab.rexSessionId, tab.rexWindowId);
+			throw new Error(`Could not record the Rex tab for ${runDisplayName(metadata)}`);
+		}
+		return updated;
+	});
 }
 
 export function effectiveRunState(metadata: RunMetadata): RunState {
