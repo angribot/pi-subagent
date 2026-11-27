@@ -224,6 +224,7 @@ export function launchRun(metadata: RunMetadata, initialArgs: string[] = []): Ru
 		...(metadata.launchArgs ?? []),
 		...initialArgs,
 	]);
+	if (result.error) throw new Error(`Could not run the rex CLI: ${result.error.message}. Install Rex and put rex on PATH.`);
 	if (result.status !== 0) throw new Error(result.stderr.trim() || "Failed to create Rex session");
 	const created = JSON.parse(result.stdout) as RexCreatedSession;
 	const rexBlockId = created.initial_windows[0]?.block_ids[0];
