@@ -12,6 +12,7 @@ import {
 	readMetadata,
 	removeRunDir,
 	runDisplayName,
+	TRUSTED_CWD_ENV,
 	type InboxMessage,
 	updateMetadata,
 	waitForRunShutdown,
@@ -59,6 +60,9 @@ export default function subagentExtension(pi: ExtensionAPI) {
 		};
 
 		pi.on("session_start", (_event, ctx) => {
+			if (ctx.isProjectTrusted()) process.env[TRUSTED_CWD_ENV] = ctx.sessionManager.getCwd();
+			else delete process.env[TRUSTED_CWD_ENV];
+
 			// Relaunch children that were suspended when this session was last quit or switched away from.
 			for (const run of listRuns(ctx.sessionManager.getSessionId())) {
 				if (!run.suspended || isRunAlive(run)) continue;

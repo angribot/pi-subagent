@@ -13,6 +13,9 @@ import {
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
+/** Set by the parent extension to its working directory while that directory is trusted; inherited by bash commands. */
+export const TRUSTED_CWD_ENV = "PI_SUBAGENT_TRUSTED_CWD";
+
 export type RunState = "starting" | "busy" | "idle" | "exited" | "error";
 
 export interface RunMetadata {

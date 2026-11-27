@@ -77,6 +77,9 @@ Open a child's Rex session in the Rex app to watch or drive its TUI. The status 
 Optional spawn flags:
 
 - `--tools <names>`: comma-separated tool allowlist
+- `--exclude-tools <names>`: comma-separated tool denylist, MCP tools included
+- `--no-mcp`: disable MCP servers and tools
+- `--approve` / `--no-approve`: trust or ignore trust-gated project files. By default, a child in the parent's working directory follows the parent's project trust, and any other child ignores those files, so a child never stops at the trust prompt.
 - `--no-extensions`: disable extension discovery while retaining the control bridge
 - `--no-skills`: disable skills
 - `--no-prompt-templates`: disable prompt templates

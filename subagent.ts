@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -20,6 +20,7 @@ import {
 	runDisplayName,
 	runSessionDescription,
 	isValidRunName,
+	TRUSTED_CWD_ENV,
 	type InboxMessage,
 	type RunMetadata,
 	updateMetadata,
@@ -37,8 +38,9 @@ function fail(message: string): never {
 function usage(): never {
 	fail(`Usage:
   subagent spawn [--name <name>] [--provider <provider>] [--model <model>] [--thinking <level>]
-    [--cwd <dir>] [--tools <names>] [--no-extensions] [--no-skills]
-    [--no-prompt-templates] [--no-context-files] (--prompt <text> | --file <path>)...
+    [--cwd <dir>] [--tools <names>] [--exclude-tools <names>] [--no-mcp] [--no-extensions]
+    [--no-skills] [--no-prompt-templates] [--no-context-files] [--approve | --no-approve]
+    (--prompt <text> | --file <path>)...
   subagent status <handle>
   subagent rename <handle> <name>
   subagent send <handle> [--follow-up] <message>
@@ -57,6 +59,19 @@ function normalizeRunName(value: string): string {
 	const name = value.trim();
 	if (!isValidRunName(name)) fail("Subagent name must be a single line of 1 to 64 characters");
 	return name;
+}
+
+function hasToolName(list: string): boolean {
+	return list.split(",").some((name) => name.trim());
+}
+
+function isSameDirectory(a: string, b: string | undefined): boolean {
+	if (!b) return false;
+	try {
+		return realpathSync(a) === realpathSync(b);
+	} catch {
+		return false;
+	}
 }
 
 function runDirForHandle(handle: string): string {
@@ -87,6 +102,9 @@ function spawnSubagent(args: string[]): void {
 	let thinking = process.env.PI_REASONING_LEVEL || "medium";
 	let cwd = process.cwd();
 	let tools: string | undefined;
+	let excludeTools: string | undefined;
+	let noMcp = false;
+	let trust: "--approve" | "--no-approve" | undefined;
 	let noExtensions = false;
 	let noSkills = false;
 	let noPromptTemplates = false;
@@ -121,6 +139,18 @@ function spawnSubagent(args: string[]): void {
 				tools = valueAfter(args, i, arg);
 				i++;
 				break;
+			case "--exclude-tools":
+				excludeTools = valueAfter(args, i, arg);
+				i++;
+				break;
+			case "--no-mcp":
+				noMcp = true;
+				break;
+			case "--approve":
+			case "--no-approve":
+				if (trust && trust !== arg) fail("--approve and --no-approve are mutually exclusive");
+				trust = arg;
+				break;
 			case "--no-extensions":
 				noExtensions = true;
 				break;
@@ -152,8 +182,9 @@ function spawnSubagent(args: string[]): void {
 	if (!provider) fail("No provider specified and PI_PROVIDER is not set");
 	if (!model) fail("No model specified and PI_MODEL is not set");
 	if (!VALID_THINKING_LEVELS.has(thinking)) fail(`Invalid thinking level: ${thinking}`);
-	if (tools !== undefined && !tools.split(",").some((name) => name.trim()))
-		fail("--tools requires at least one tool name");
+	if (tools !== undefined && !hasToolName(tools)) fail("--tools requires at least one tool name");
+	if (excludeTools !== undefined && !hasToolName(excludeTools))
+		fail("--exclude-tools requires at least one tool name");
 	if (prompts.length === 0 && files.length === 0) fail("spawn requires at least one --prompt or --file");
 	if (!existsSync(cwd)) fail(`Working directory not found: ${cwd}`);
 
@@ -165,6 +196,9 @@ function spawnSubagent(args: string[]): void {
 
 	const launchArgs: string[] = [];
 	if (tools) launchArgs.push("--tools", tools);
+	if (excludeTools) launchArgs.push("--exclude-tools", excludeTools);
+	if (noMcp) launchArgs.push("--no-mcp");
+	launchArgs.push(trust ?? (isSameDirectory(cwd, process.env[TRUSTED_CWD_ENV]) ? "--approve" : "--no-approve"));
 	if (noExtensions) launchArgs.push("--no-extensions", "--extension", extensionPath);
 	if (noSkills) launchArgs.push("--no-skills");
 	if (noPromptTemplates) launchArgs.push("--no-prompt-templates");

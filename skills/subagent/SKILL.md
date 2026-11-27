@@ -1,91 +1,67 @@
 ---
 name: subagent
-description: Spawn and communicate with observable Pi subagents for second opinions, independent investigations, and delegated implementation work.
+description: Delegate work to a separate Pi agent with its own context. Use for second opinions, independent investigations, and delegated implementation.
 ---
 
 # Subagent
 
-Use the `subagent` CLI to delegate work to a separate Pi process with its own context and Rex session. Managed subagents cannot spawn nested subagents, and this skill is not loaded into their sessions.
+The `subagent` CLI runs a **child**: a separate Pi agent in its own process and Rex session. The child starts with none of your context, so its prompt and files carry the whole task. Run `subagent` alone to print the full usage.
 
-## Spawn
+Every child goes through spawn → wait → (send → wait)… → stop. You are done when every child you spawned is stopped.
 
-Give each child a short, descriptive name. The name appears in the parent UI, while the generated handle remains its stable identifier:
+## 1. Spawn
 
 ```sh
-subagent spawn --name implementation --prompt "Complete task"
+subagent spawn --name review --file /tmp/spec.md --prompt "Review the diff in /repo against the attached spec"
 ```
 
-By default, the child inherits the current Pi provider, model, and reasoning level from the bash environment. Use `--provider`, `--model`, or `--thinking` only when deliberately choosing a different configuration, for example a faster model for simple investigation or a stronger model for difficult review. Never pass `$PI_PROVIDER`, `$PI_MODEL`, or `$PI_REASONING_LEVEL` back to the CLI explicitly.
+- `--name` is a short label shown in the parent UI. Keep the printed **handle**: every later command takes it. The printed Rex session is where the user can watch the child.
+- Repeat `--prompt` and `--file` as needed; the child receives them all as its first turn.
+- Omit `--provider`, `--model`, and `--thinking` to inherit your configuration. Set them only to pick a different one: a faster model for simple searches, a stronger one for hard reviews.
+- `--cwd` defaults to the current directory.
 
-`--cwd` defaults to the current directory. Repeat `--prompt` and `--file` as needed; Pi receives all of them in the first user turn. Run `subagent spawn` directly without piping or redirecting its concise output.
+Pick tools by what the child may change. Without `--tools` the child gets your default tool set (`defaultTools` in settings). A plain list replaces that set, and drops MCP tools too unless it includes `codemode`; a list of only `+name` and `-name` entries adjusts it. `--exclude-tools <names>` removes tools after that, MCP tools included.
 
-## Tools
+| Task | Flag |
+|---|---|
+| Enforced read-only investigation | `--tools read,grep,find,ls` |
+| Investigation that runs tests or commands (`bash` can still write files) | `--tools read,bash,grep,find,ls` |
+| Implementation | omit `--tools` |
 
-Without `--tools`, Pi enables its four default tools:
+Isolate a child whose verdict your environment would bias:
 
-- `read` - Read text files and images.
-- `bash` - Execute shell commands. This can also modify files, so it is not a read-only capability.
-- `edit` - Apply exact text replacements to existing files.
-- `write` - Create or overwrite files.
+- `--no-mcp`: no MCP servers or tools.
+- `--no-extensions`: no extension tools or behavior, built-in extensions such as `codemode` included; the control bridge still loads.
+- `--no-skills`: the child relies only on its prompt and files.
+- `--no-context-files`: ignore `AGENTS.md` and `CLAUDE.md`. Implementation children follow repository guidance, so reserve this for investigations.
+- `--no-prompt-templates`: a minimal environment for testing.
 
-Three additional built-in tools are available but off by default:
+Project trust follows your session: a child in your working directory inherits your trust decision, and any other child ignores trust-gated project files (`.pi/` settings, extensions, skills). Pass `--approve` only for a folder the user has said to trust.
 
-- `grep` - Search file contents.
-- `find` - Find files by glob pattern.
-- `ls` - List directory contents.
-
-`--tools` is a comma-separated allowlist across built-in, extension, and custom tools. Common choices:
+## 2. Wait
 
 ```sh
-# Enforced read-only repository investigation
---tools read,grep,find,ls
-
-# Investigation that may run tests or other commands; bash can modify files
---tools read,bash,grep,find,ls
-
-# Implementation work: omit --tools to use the defaults
+subagent wait <handle>    # deadline 1800 s; change with --timeout <seconds>
 ```
 
-## Isolation flags
+`wait` returns when the child goes idle and prints its final response: that output is the result. Run it as a plain command so the bash tool returns the response, with the bash timeout above `wait`'s deadline. Judge completion only by `wait`; it exits non-zero when the child errored or exited.
 
-- `--no-extensions` - Disable normal extension discovery. Use for an independent run that should not inherit unrelated extension behavior or extension-provided tools. The subagent control bridge is still explicitly loaded.
-- `--no-skills` - Hide installed skills from the child. Use for tightly specified tasks that should rely only on the supplied prompt and files.
-- `--no-prompt-templates` - Disable prompt-template commands. Usually unnecessary, but useful when testing a minimal child environment.
-- `--no-context-files` - Ignore repository instruction files such as `AGENTS.md` and `CLAUDE.md`. Use only when those instructions would bias an independent investigation. Do not use for implementation unless intentionally bypassing repository guidance.
+`subagent status <handle>` and `subagent list` report each child's state; `list` also recovers handles you lost track of.
 
-Spawn prints a random handle and the child's Rex session. Keep the handle for later commands. Subagents persist after their current turn completes: `wait`, completion, and becoming idle do not terminate them. They survive `/reload`. When the spawning Pi session quits or is replaced, they are suspended and relaunched idle with their history when that session is resumed. They are only removed by `subagent stop`.
-
-## Inspect and wait
+## 3. Steer
 
 ```sh
-subagent status <handle>
-subagent list
-subagent wait <handle>
-```
-
-Run `subagent list` at any time to rediscover active subagents and their handles, names, and current states if you no longer remember them.
-
-`wait` follows the durable session state and prints the latest final assistant response. Run it directly so the bash tool returns that response; do not redirect it to a file or pipe it unless the user explicitly asks for an artifact. Do not infer completion from captured terminal text. Set the bash timeout above `wait`'s default 1800-second deadline.
-
-## Communicate
-
-```sh
-# Change the name shown in the parent UI.
+subagent send <handle> "message"              # idle: starts a turn; busy: steers the current one
+subagent send <handle> --follow-up "message"  # busy: runs after the current turn
 subagent rename <handle> "new name"
-
-# Idle: starts a new prompt. Busy: steers the current work.
-subagent send <handle> "message"
-
-# Busy: waits until current work finishes, then starts another turn.
-subagent send <handle> --follow-up "message"
 ```
 
-Names are 1–64 characters and need not be unique. Messages use the subagent extension's control inbox; do not use `rex send` or `rex send-key`.
+`send` is the only input channel into a child; its control inbox keeps the child's state accurate. Run `wait` again afterward.
 
-## Stop
+## 4. Stop
 
 ```sh
 subagent stop <handle>
 ```
 
-Explicitly stop every subagent when it is no longer needed; do not leave completed subagents running idle. This kills the child's Rex session and removes the run transcript and metadata. Keep an idle subagent alive only when concrete follow-up work is expected, then stop it afterward.
+A child persists after it goes idle, across `/reload`, and across quitting and resuming your session, when it is relaunched idle with its history. Only `stop` ends it, deleting its transcript. Stop each child once you have its result; keep one idle only while concrete follow-up work is planned.
