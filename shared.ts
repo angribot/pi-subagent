@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { type SpawnSyncReturns, spawnSync } from "node:child_process";
 import {
 	accessSync,
 	constants,
@@ -22,7 +22,8 @@ export interface RunMetadata {
 	parentSessionId?: string;
 	parentSessionFile?: string;
 	childSessionId?: string;
-	tmuxSession: string;
+	rexSessionId?: string;
+	rexBlockId?: string;
 	runDir: string;
 	sessionFile: string;
 	cwd: string;
@@ -103,7 +104,8 @@ export function readMetadata(runDir: string): RunMetadata | undefined {
 			metadata.version !== 1 ||
 			typeof metadata.handle !== "string" ||
 			(metadata.name !== undefined && !isValidRunName(metadata.name)) ||
-			typeof metadata.tmuxSession !== "string" ||
+			(metadata.rexSessionId !== undefined && typeof metadata.rexSessionId !== "string") ||
+			(metadata.rexBlockId !== undefined && typeof metadata.rexBlockId !== "string") ||
 			typeof metadata.sessionFile !== "string" ||
 			typeof metadata.runDir !== "string"
 		) {
@@ -151,12 +153,38 @@ export function removeRunDir(runDir: string): void {
 	rmSync(runDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
 }
 
-export function tmuxSessionExists(session: string): boolean {
-	return spawnSync("tmux", ["has-session", "-t", session], { stdio: "ignore" }).status === 0;
+function rex(args: string[]): SpawnSyncReturns<string> {
+	return spawnSync("rex", args, { encoding: "utf8" });
 }
 
-/** Start the child pi process for a run in its tmux session. `initialArgs` are only passed on first spawn. */
-export function launchRun(metadata: RunMetadata, initialArgs: string[] = []): void {
+export function runSessionLabel(metadata: RunMetadata): string {
+	return `subagent ${metadata.name ?? metadata.handle}`;
+}
+
+export function runSessionDescription(metadata: RunMetadata): string {
+	return `${runSessionLabel(metadata)} (${metadata.rexSessionId ?? "no session"})`;
+}
+
+export function isRunAlive(metadata: RunMetadata): boolean {
+	if (!metadata.rexSessionId || !metadata.rexBlockId) return false;
+	return rex(["block", "inspect", "-s", metadata.rexSessionId, metadata.rexBlockId, "--json"]).status === 0;
+}
+
+export function killRunSession(metadata: RunMetadata): void {
+	if (metadata.rexSessionId) rex(["kill", metadata.rexSessionId]);
+}
+
+export function renameRunSession(metadata: RunMetadata): void {
+	if (isRunAlive(metadata)) rex(["session", "rename", metadata.rexSessionId!, runSessionLabel(metadata)]);
+}
+
+interface RexCreatedSession {
+	session_id: string;
+	initial_windows: { block_ids: string[] }[];
+}
+
+/** Start the child pi process for a run in a new Rex session. `initialArgs` are only passed on first spawn. */
+export function launchRun(metadata: RunMetadata, initialArgs: string[] = []): RunMetadata {
 	let launcher = "pi";
 	const testLauncher = join(metadata.cwd, "pi-test.sh");
 	try {
@@ -166,43 +194,50 @@ export function launchRun(metadata: RunMetadata, initialArgs: string[] = []): vo
 		// Use the installed pi executable.
 	}
 
-	const result = spawnSync(
-		"tmux",
-		[
-			"new-session",
-			"-d",
-			"-s",
-			metadata.tmuxSession,
-			"-x",
-			"120",
-			"-y",
-			"40",
-			"-c",
-			metadata.cwd,
-			"--",
-			"env",
-			`PI_SUBAGENT_RUN_DIR=${metadata.runDir}`,
-			launcher,
-			"--session",
-			metadata.sessionFile,
-			"--provider",
-			metadata.provider,
-			"--model",
-			metadata.model,
-			"--thinking",
-			metadata.thinking,
-			...(metadata.launchArgs ?? []),
-			...initialArgs,
-		],
-		{ encoding: "utf8" },
-	);
-	if (result.status !== 0) throw new Error(result.stderr.trim() || "Failed to create tmux session");
+	const result = rex([
+		"new",
+		runSessionLabel(metadata),
+		"-c",
+		metadata.cwd,
+		"--json",
+		"--",
+		"sh",
+		"-c",
+		// Rex keeps a session with no windows after its last terminal exits, and sets REX_BLOCK but not
+		// REX_SESSION; `rex kill` accepts a block ID as the session that holds it.
+		'"$@"; rex kill "$REX_BLOCK"',
+		"sh",
+		"env",
+		`PI_SUBAGENT_RUN_DIR=${metadata.runDir}`,
+		launcher,
+		"--session",
+		metadata.sessionFile,
+		"--provider",
+		metadata.provider,
+		"--model",
+		metadata.model,
+		"--thinking",
+		metadata.thinking,
+		...(metadata.launchArgs ?? []),
+		...initialArgs,
+	]);
+	if (result.status !== 0) throw new Error(result.stderr.trim() || "Failed to create Rex session");
+	const created = JSON.parse(result.stdout) as RexCreatedSession;
+	const rexBlockId = created.initial_windows[0]?.block_ids[0];
+	const updated = rexBlockId
+		? updateMetadata(metadata.runDir, { rexSessionId: created.session_id, rexBlockId })
+		: undefined;
+	if (!updated) {
+		rex(["kill", created.session_id]);
+		throw new Error(`Could not record the Rex session for ${runDisplayName(metadata)}`);
+	}
+	return updated;
 }
 
 export function effectiveRunState(metadata: RunMetadata): RunState {
 	if (
 		(metadata.state === "starting" || metadata.state === "busy" || metadata.state === "idle") &&
-		!tmuxSessionExists(metadata.tmuxSession)
+		!isRunAlive(metadata)
 	) {
 		return "exited";
 	}

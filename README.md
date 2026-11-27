@@ -2,13 +2,13 @@
 
 Observable, persistent Pi subagents for independent reviews, investigations, and delegated implementation.
 
-Each subagent runs in its own tmux session with a dedicated Pi JSONL session. The parent can inspect status, wait for durable results, steer active work, queue follow-ups, or attach directly to the child TUI.
+Each subagent runs in its own Rex session with a dedicated Pi JSONL session. The parent can inspect status, wait for durable results, steer active work, queue follow-ups, or open the child TUI in the Rex app.
 
 ## Requirements
 
 - Pi
 - Node.js 22.19 or newer
-- tmux
+- Rex, with the `rex` CLI on `PATH`
 
 ## Install
 
@@ -68,7 +68,9 @@ subagent stop a1b2c3
 subagent list
 ```
 
-Use `/subagent` to select and attach to an active child. The status widget shows active names (or handles for unnamed runs) and their current state.
+Each child's Rex session is labeled `subagent <name>` (or `subagent <handle>` for unnamed runs) and follows renames. `spawn` and `status` print the session ID.
+
+Open a child's Rex session in the Rex app to watch or drive its TUI. The status widget shows active names (or handles for unnamed runs) and their current state.
 
 ## Isolation
 
