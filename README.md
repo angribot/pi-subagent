@@ -53,7 +53,7 @@ subagent spawn \
 Restrict tools for a read-only investigation:
 
 ```sh
-subagent spawn --tools read,grep,find,ls --prompt "Investigate the failure"
+subagent spawn --tools read,grep,find,ls,codemode --prompt "Investigate the failure"
 ```
 
 Manage a run by its generated handle:

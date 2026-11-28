@@ -20,12 +20,12 @@ subagent spawn --name review --file /tmp/spec.md --prompt "Review the diff in /r
 - Omit `--provider`, `--model`, and `--thinking` to inherit your configuration. Set them only to pick a different one: a faster model for simple searches, a stronger one for hard reviews.
 - `--cwd` defaults to the current directory.
 
-Pick tools by what the child may change. Without `--tools` the child gets your default tool set (`defaultTools` in settings). A plain list replaces that set, and drops MCP tools too unless it includes `codemode`; a list of only `+name` and `-name` entries adjusts it. `--exclude-tools <names>` removes tools after that, MCP tools included.
+Pick tools by what the child may change. Without `--tools` the child gets your default tool set (`defaultTools` in settings). A plain list replaces that set; include `codemode` in it so the child keeps MCP tools and batched calls, since codemode scripts reach only the listed tools. A list of only `+name` and `-name` entries adjusts the default set. `--exclude-tools <names>` removes tools after that, MCP tools included.
 
 | Task | Flag |
 |---|---|
-| Enforced read-only investigation | `--tools read,grep,find,ls` |
-| Investigation that runs tests or commands (`bash` can still write files) | `--tools read,bash,grep,find,ls` |
+| Enforced read-only investigation | `--tools read,grep,find,ls,codemode` |
+| Investigation that runs tests or commands (`bash` can still write files) | `--tools read,bash,grep,find,ls,codemode` |
 | Implementation | omit `--tools` |
 
 Isolate a child whose verdict your environment would bias:
